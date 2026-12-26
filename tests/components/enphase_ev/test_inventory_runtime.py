@@ -2154,20 +2154,22 @@ async def test_inventory_runtime_partial_gateway_inventory_preserves_cache(
 
 def test_inventory_runtime_parameter_row_shapes_and_invalid_values() -> None:
     parser = InventoryRuntime._inverter_parameter_rows
-    assert parser({"data": [{"serial_num": "INV-A", "power": "10.5"}]}, "power") == {
-        "INV-A": (10.5, None)
-    }
-    assert parser(
-        {
-            "intervals": [
-                {"device_serial": "INV-A", "reading": "N/A"},
-                {"device_serial": "INV-B", "reading": float("inf")},
-                {"device_serial": "INV-C", "reading": "firmware-v1"},
-            ]
-        },
-        "firmware",
-    ) == {"INV-C": ("firmware-v1", None)}
-    assert parser({"intervals": "bad"}, "power") == {}
+    assert list(
+        parser({"data": [{"serial_num": "INV-A", "power": "10.5"}]}, "power")
+    ) == [("INV-A", 10.5, None)]
+    assert list(
+        parser(
+            {
+                "intervals": [
+                    {"device_serial": "INV-A", "reading": "N/A"},
+                    {"device_serial": "INV-B", "reading": float("inf")},
+                    {"device_serial": "INV-C", "reading": "firmware-v1"},
+                ]
+            },
+            "firmware",
+        )
+    ) == [("INV-C", "firmware-v1", None)]
+    assert list(parser({"intervals": "bad"}, "power")) == []
 
 
 def test_inventory_runtime_parameter_paging_metadata() -> None:
@@ -2283,22 +2285,24 @@ async def test_inventory_runtime_parameter_telemetry_edge_paths(
     assert runtime._inverter_parameter_value(None) is None  # noqa: SLF001
     assert runtime._inverter_parameter_value(True) is None  # noqa: SLF001
     assert runtime._inverter_parameter_value({}) is None  # noqa: SLF001
-    assert runtime._inverter_parameter_rows(  # noqa: SLF001
-        {
-            "intervals": [
-                "bad",
-                {"serial_number": "INV-A", "value": 1},
-                {"INV-B": 2},
-            ],
-            "columns": [
-                "bad",
-                {"serial_number": ""},
-                {"serial_number": "INV-A", "attribute_name": "unused"},
-                {"serial_number": "INV-B"},
-            ],
-        },
-        "power",
-    ) == {"INV-A": (1.0, None), "INV-B": (2.0, None)}
+    assert list(
+        runtime._inverter_parameter_rows(  # noqa: SLF001
+            {
+                "intervals": [
+                    "bad",
+                    {"serial_number": "INV-A", "value": 1},
+                    {"INV-B": 2},
+                ],
+                "columns": [
+                    "bad",
+                    {"serial_number": ""},
+                    {"serial_number": "INV-A", "attribute_name": "unused"},
+                    {"serial_number": "INV-B"},
+                ],
+            },
+            "power",
+        )
+    ) == [("INV-A", 1.0, None), ("INV-B", 2.0, None)]
 
     coord.client.system_dashboard_master_data = AsyncMock(
         return_value={
@@ -4514,3 +4518,123 @@ async def test_dashboard_refresh_preserves_independent_inverter_inventory(
     coord._inverters_inventory_payload = {"inverters": []}
     await runtime._async_refresh_devices_inventory(force=True)
     assert not coord.inventory_view.has_type("microinverter")
+
+
+async def test_microinverter_report_follows_provider_samples(
+    coordinator_factory, site_retry_clock
+):
+    from custom_components.enphase_ev.sensor_inverter import (
+        EnphaseMicroinverterLastReportedSensor,
+    )
+
+    coord = coordinator_factory(serials=[])
+    coord.include_inverters = True
+    runtime = coord.inventory_runtime
+    coord.client.inverters_inventory = AsyncMock(
+        return_value={
+            "inverters": [
+                {"serial_number": "INV-A", "last_report": "2025-01-02T01:00:00Z"},
+                {"serial_number": "INV-B", "last_report": "invalid"},
+            ]
+        }
+    )
+    coord.client.inverter_status = AsyncMock(return_value={})
+    coord.client.system_dashboard_master_data = AsyncMock(
+        return_value={"parameters": [{"id": "power"}]}
+    )
+    telemetry = coord.client.system_dashboard_parameter_view = AsyncMock(
+        return_value={
+            "intervals": [
+                {
+                    "serial_number": "INV-A",
+                    "value": 20,
+                    "timestamp": "2025-01-02T00:00:00Z",
+                },
+                {"serial_number": "INV-B", "value": 30},
+            ]
+        }
+    )
+    sensor = EnphaseMicroinverterLastReportedSensor(coord)
+    await runtime._async_refresh_inverters()
+    assert sensor.native_value == datetime(2025, 1, 2, 1, tzinfo=timezone.utc)
+    assert (
+        sensor.extra_state_attributes["latest_reported_device"]["serial_number"]
+        == "INV-A"
+    )
+
+    site_retry_clock.value += 901
+    telemetry.return_value = {
+        "columns": [{"serial_number": "INV-B", "attribute_name": "watts"}],
+        "intervals": [
+            {"watts": 42, "timestamp": "bad"},
+            {"watts": -1, "timestamp": "2025-01-02T05:00:00Z"},
+            {"watts": 0, "timestamp": 1735783200000},
+            {
+                "serial_number": "INV-A",
+                "value": 20,
+                "timestamp": "2025-01-02T00:00:00Z",
+            },
+        ],
+    }
+    await runtime._async_refresh_inverters()
+    assert coord.inverter_data("INV-B")["telemetry"]["power"] == 42
+    assert sensor.available
+    assert sensor.native_value == datetime(2025, 1, 2, 2, tzinfo=timezone.utc)
+    assert (
+        sensor.extra_state_attributes["latest_reported_device"]["serial_number"]
+        == "INV-B"
+    )
+
+    site_retry_clock.value += 901
+    telemetry.return_value = {"intervals": []}
+    await runtime._async_refresh_inverters()
+    assert telemetry.await_count == 3
+    assert sensor.native_value == datetime(2025, 1, 2, 2, tzinfo=timezone.utc)
+    coord.client.inverters_inventory.assert_awaited_once()
+
+    site_retry_clock.value += 21601
+    coord.client.inverters_inventory.return_value = {
+        "inverters": [{"serial_number": "INV-A"}]
+    }
+    await runtime._async_refresh_inverters()
+    assert sensor.native_value == datetime(2025, 1, 2, 1, tzinfo=timezone.utc)
+    assert "INV-B" not in runtime._inverter_reports
+
+
+@pytest.mark.parametrize("stamp", [True, 0, "bad", "2025-01-02T03:00:00Z"])
+def test_invalid_inverter_reports(coordinator_factory, stamp):
+    runtime = coordinator_factory().inventory_runtime
+    runtime._record_inverter_report(
+        "INV-A", stamp, datetime(2025, 1, 2, 2, tzinfo=timezone.utc)
+    )
+    assert not runtime._inverter_reports
+
+
+async def test_cached_future_inventory_report_stays_rejected(
+    coordinator_factory, monkeypatch, site_retry_clock
+):
+    from custom_components.enphase_ev.sensor_inverter import (
+        EnphaseMicroinverterLastReportedSensor,
+    )
+
+    coord = coordinator_factory(serials=[])
+    coord.include_inverters = True
+    runtime = coord.inventory_runtime
+    coord.client.inverters_inventory = AsyncMock(
+        return_value={
+            "inverters": [
+                {"serial_number": "INV-A", "last_report": "2025-01-02T01:10:00Z"}
+            ]
+        }
+    )
+    coord.client.inverter_status = AsyncMock(return_value={})
+    now = datetime(2025, 1, 2, 1, tzinfo=timezone.utc)
+    monkeypatch.setattr(inventory_runtime_mod.dt_util, "utcnow", lambda: now)
+    sensor = EnphaseMicroinverterLastReportedSensor(coord)
+    await runtime._async_refresh_inverters()
+    assert sensor.native_value is None
+    now = now.replace(minute=15)
+    site_retry_clock.value += 900
+    await runtime._async_refresh_inverters()
+    assert sensor.native_value is None
+    coord.client.inverters_inventory.assert_awaited_once()

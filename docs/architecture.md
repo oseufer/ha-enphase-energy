@@ -1383,6 +1383,12 @@ replace an existing timer.
 Lifetime sums use `total`, rather than `total_increasing`, because an
 inventory change can lower the sum without representing a meter reset.
 
+Microinverter Last Reported uses the latest valid inventory report or Enphase
+power sample timestamp across active inverters. The runtime retains each
+inverter’s latest report across refreshes when power expires or older samples
+arrive. Zero watts is a valid reading. Local receipt times never advance the
+report, and the report does not extend power availability or affect connectivity.
+
 Inverter discovery uses `inverter_inventory.py` for bounded pagination with an
 explicit completeness result. Partial, repeated, or malformed inventory cannot
 authorize pruning previously known devices.
