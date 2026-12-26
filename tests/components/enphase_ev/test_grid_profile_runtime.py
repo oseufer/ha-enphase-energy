@@ -3564,7 +3564,7 @@ async def test_ambiguous_inventory_blocks_grid_settings_outage_fallback():
     assert runtime.current_profile_display() is None
 
 
-async def test_grid_refresh_keeps_existing_settings_fallback_during_throttle():
+async def _grid_with_settings_fallback():
     client = _FakeGridProfileClient()
     client.settings_grid_profiles = [("122532006376", "Settings profile")]
     outage = aiohttp.ClientResponseError(None, (), status=503)
@@ -3576,6 +3576,11 @@ async def test_grid_refresh_keeps_existing_settings_fallback_during_throttle():
     runtime = GridProfileRuntime(coordinator)
     await runtime.async_refresh_device_status(force=True)
     assert runtime.settings_fallback_available
+    return client, coordinator, runtime, outage
+
+
+async def test_grid_refresh_keeps_existing_settings_fallback_during_throttle():
+    client, coordinator, runtime, outage = await _grid_with_settings_fallback()
     rate_limit = aiohttp.ClientResponseError(
         None, (), status=429, headers={"Retry-After": "600"}
     )
@@ -3595,3 +3600,39 @@ async def test_grid_catalog_loads_an_uncached_region_without_force():
 
     assert await runtime.async_load_profiles(region_code="VIC")
     assert client.profile_requests == [("AU", "VIC", True)]
+
+
+async def test_grid_profile_remains_available_during_settings_refresh():
+    client, _, runtime, _ = await _grid_with_settings_fallback()
+
+    async def refresh(*, force: bool) -> bool:
+        if force:
+            assert runtime.current_profile_available
+            assert runtime.current_profile_display() == "Settings profile"
+            client.settings_grid_profiles = [("122532006376", "Replacement")]
+        return True
+
+    client.async_prepare_activation_auth = refresh
+    await runtime.async_refresh_device_status(force=True)
+    assert runtime.current_profile_display() == "Replacement"
+    assert runtime.support_state == SUPPORT_UNAVAILABLE
+
+    client.async_prepare_activation_auth = AsyncMock(return_value=True)
+    client.settings_grid_profiles = []
+    await runtime.async_refresh_device_status(force=True)
+    assert not runtime.current_profile_available
+
+
+async def test_failed_settings_refresh_still_requires_verified_status_after_restart():
+    client = _FakeGridProfileClient()
+    client.async_prepare_activation_auth = AsyncMock(
+        side_effect=ActivationAccessDenied("Settings denied")
+    )
+    client.activation_devices_payload = {"devices": []}
+    runtime = GridProfileRuntime(_FakeCoordinator(client))
+    await runtime.async_resume_cooldown(503)
+    assert not runtime.current_profile_available
+
+    await runtime.async_refresh_device_status(force=True)
+    assert runtime.support_state == SUPPORT_UNAVAILABLE
+    assert not runtime.installer_access_ever_confirmed

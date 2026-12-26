@@ -20,6 +20,7 @@ from custom_components.enphase_ev.number import (
     EVBatteryLimitNumber,
 )
 from custom_components.enphase_ev.select import SystemProfileSelect
+from custom_components.enphase_ev.sensor import EnphaseSystemProfileStatusSensor
 from custom_components.enphase_ev.switch import (
     ChargeFromGridScheduleSwitch,
     ChargeFromGridSwitch,
@@ -583,6 +584,9 @@ async def test_incomplete_status_feedback_cannot_override_ai(
     assert coord.control_updates.values[("system_profile", None)]["profile_key"] is None
     assert coord.battery_configuration_profile == "ai_optimisation"
     assert SystemProfileSelect(coord).current_option == "Self-Consumption"
+    sensor = EnphaseSystemProfileStatusSensor(coord)
+    assert sensor.native_value == "AI Optimisation"
+    assert sensor.extra_state_attributes["effective_profile"] == "ai_optimisation"
     with pytest.raises(ServiceValidationError):
         await ChargeFromGridSwitch(coord).async_turn_on()
 

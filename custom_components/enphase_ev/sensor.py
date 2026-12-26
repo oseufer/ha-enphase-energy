@@ -4277,13 +4277,23 @@ class EnphaseSystemProfileStatusSensor(_SiteBaseEntity):
         return self._coord.battery_profile is not None
 
     @property
-    def native_value(self) -> Any:
-        profile = current_control_value(
+    def _configured_profile(self) -> str | None:
+        return current_control_value(
             self._coord,
             "system_profile",
-            "profile_key",
-            self._coord.battery_live_profile or self._coord.battery_profile,
+            "configured_profile",
+            self._coord.battery_profile,
         )
+
+    @property
+    def _effective_profile(self) -> str | None:
+        # Respect retained live readings before falling back to the confirmed
+        # configuration. Neither fallback supplies evidence for a pending write.
+        return self._coord.battery_displayed_profile or self._configured_profile
+
+    @property
+    def native_value(self) -> Any:
+        profile = self._effective_profile
         return (
             self._coord.battery_profile_option_labels.get(profile)
             or battery_profile_label(profile, hass=getattr(self._coord, "hass", None))
@@ -4295,19 +4305,9 @@ class EnphaseSystemProfileStatusSensor(_SiteBaseEntity):
     def extra_state_attributes(self) -> Any:
         labels = self._coord.battery_profile_option_labels
         attrs = {
-            "effective_profile": current_control_value(
-                self._coord,
-                "system_profile",
-                "profile_key",
-                self._coord.battery_live_profile or self._coord.battery_profile,
-            ),
+            "effective_profile": self._effective_profile,
             "effective_profile_label": self.native_value,
-            "configured_profile": current_control_value(
-                self._coord,
-                "system_profile",
-                "configured_profile",
-                self._coord.battery_profile,
-            ),
+            "configured_profile": self._configured_profile,
             "live_profile": self._coord.battery_live_profile,
             "live_profile_label": getattr(
                 self._coord, "_battery_live_profile_label", None

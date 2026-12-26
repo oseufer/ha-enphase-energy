@@ -295,7 +295,9 @@ When enabled, the Grid Profile Control menu remains visible during discovery
 failures. The current reference and catalog APIs supply region and discovery data.
 During an Activation device-status server failure or an initial Activation
 metadata server failure, the Current Grid Profile sensor can display a fresh
-classic Settings label matched to its gateway. Activation
+classic Settings label matched to its gateway. The label remains visible during
+a Settings refresh only while the gateway and authentication context still match.
+A failed refresh clears the fallback. Activation
 device status still supplies profile IDs and confirms pending changes. This
 fallback preserves the Activation failure and retry deadline. The entry's
 discovery snapshot stores the HTTP status, consecutive failure count and UTC
@@ -750,8 +752,11 @@ Runtime managers keep endpoint-family behavior out of the main coordinator:
   reports that cannot confirm the request or replace its result.
   System Profile, Battery Reserve and Savings settings use the confirmed
   configured mode while live status repeats the previous mode or is ambiguous.
-  A later Profile read can supersede it. AI-managed controls retain their live
-  context.
+  When a status poll omits the live mode, the System Profile sensor uses a
+  retained live mode first, then the confirmed configuration. Neither fallback
+  confirms a pending write.
+  A later Profile read can update the confirmed configuration. AI-managed
+  controls retain their live context.
 - `evse_runtime.py` handles charger commands, fast polling, streaming, charge-mode cache, auth settings, and EVSE control side effects.
   The first normal refresh after five minutes requests the default charge level
   when the config key has previously been returned and `phase_switch_config`

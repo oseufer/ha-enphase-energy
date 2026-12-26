@@ -1715,7 +1715,11 @@ class GridProfileRuntime:
 
         if isinstance(activation_error, ActivationSettingsRetryError):
             return
-        fallback = self._settings_fallback = _SettingsGridProfileFallback()
+        # A distinct object identifies this read while keeping the previous
+        # gateway and auth-scoped label visible until Settings responds.
+        fallback = self._settings_fallback = replace(
+            self._settings_fallback or _SettingsGridProfileFallback()
+        )
         try:
             with runtime_read_scope(self._runtime_active):
                 if not settings_refreshed:
@@ -1746,6 +1750,11 @@ class GridProfileRuntime:
                 tuple(self._settings_profiles()),
                 getattr(self.client, "activation_auth_revision", None),
             )
+        finally:
+            # Drop the label on failure but still require verified device status
+            # to recover, even when startup restored only the cooldown.
+            if self._settings_fallback is fallback:
+                self._settings_fallback = _SettingsGridProfileFallback()
 
     def _mark_read_only(self, *, retry_error: Exception | None = None) -> None:
         """Record expected owner access without an endpoint failure."""

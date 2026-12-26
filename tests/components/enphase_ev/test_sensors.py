@@ -1487,6 +1487,7 @@ def test_system_profile_status_sensor_states():
         battery_profile_pending=False,
         battery_profile="self-consumption",
         battery_live_profile=None,
+        battery_displayed_profile="self-consumption",
         battery_effective_profile="self-consumption",
         battery_effective_profile_display="Self-Consumption",
         battery_effective_backup_percentage=20,
@@ -1581,6 +1582,7 @@ def test_system_profile_status_sensor_states():
 
     coord.battery_profile_pending = False
     coord.battery_live_profile = "backup_only"
+    coord.battery_displayed_profile = "backup_only"
     coord.battery_effective_profile = "backup_only"
     coord.battery_effective_profile_display = "Full Backup"
     coord._battery_live_profile_label = "Full Backup"

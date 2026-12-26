@@ -21,6 +21,11 @@ All notable changes to this project will be documented in this file.
 
 - Keep directional IQ Battery power readings current when Enphase adjusts an idle direction by up to 1 Wh. Verified charging or discharging continues to count toward both interval and 15-minute readings.
 
+### Fixed
+
+- Keep IQ Gateway System Profile on the confirmed profile when a battery status update omits the live mode.
+- Keep IQ Gateway Grid Profile visible while refreshing a matching Enlighten Settings label.
+
 ## v5.9.0 - 2026-12-26
 
 ### ✨ New features
