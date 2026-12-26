@@ -297,7 +297,7 @@ Before pushing, run the [local validation checks](#local-validation).
 ## Documentation and Changelog
 
 - For codebase orientation, see [`docs/architecture.md`](docs/architecture.md) and [`docs/glossary.md`](docs/glossary.md).
-- Record user-facing changes in `CHANGELOG.md` under an `Unreleased` entry (or add a new version section when preparing a release).
+- Update `CHANGELOG.md` only when bumping the release version in `custom_components/enphase_ev/manifest.json`.
 
 ## Tests
 
@@ -314,7 +314,7 @@ Before pushing, run the [local validation checks](#local-validation).
 
 ## Release Process
 
-Maintainers cut releases by updating the manifest version, changelog, and tagging the release. For beta tags (for example `v2.0.0b4`), publish the GitHub release as a **pre-release** so default HACS users stay on the latest stable line (currently `v1.9.1`) unless they explicitly enable beta releases. Contributors generally do not publish releases directly, but you can help by keeping entries in `CHANGELOG.md` clear and actionable.
+Maintainers cut releases by updating the manifest version, changelog, and tagging the release. For beta tags (for example `v2.0.0b4`), publish the GitHub release as a **pre-release** so default HACS users stay on the latest stable line (currently `v1.9.1`) unless they explicitly enable beta releases. Contributors can help by summarising user-facing changes in their pull request descriptions.
 
 ## Getting Help
 
