@@ -60,7 +60,6 @@
 - For a focused translation check during development, run `docker compose -f devtools/docker/docker-compose.yml exec -T ha-dev bash -lc "pytest tests/components/enphase_ev/test_service_translations.py -q"`.
 - If translation or manifest changes need `hassfest` validation, follow `CONTRIBUTING.md` for the local workflow; CI also runs hassfest for this repository.
   - Local `hassfest` runs require a Home Assistant Core checkout; run `python -m script.hassfest` from this integration checkout using that workflow rather than inventing a repo-local command.
-- Update `README.md` or `docs/` when supported features, setup, or behavior change.
 - Update `CHANGELOG.md` for user-facing changes.
 
 ## Commit & Pull Request Guidelines
