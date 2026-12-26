@@ -2766,6 +2766,9 @@
       "storm_guard_evse_charge": {
         "name": "Sturmwächter-EV-Ladung"
       },
+      "rfid_authentication": {
+        "name": "Authentifizierung per RFID"
+      },
       "savings_use_battery_after_peak": {
         "name": "Verwenden Sie die Batterie nach Spitzenzeiten"
       },

@@ -2766,6 +2766,9 @@
       "storm_guard_evse_charge": {
         "name": "Storm Guard EV uzlāde"
       },
+      "rfid_authentication": {
+        "name": "Autentifikācija ar RFID"
+      },
       "savings_use_battery_after_peak": {
         "name": "Izmantojiet akumulatoru pēc maksimālās slodzes stundām"
       },

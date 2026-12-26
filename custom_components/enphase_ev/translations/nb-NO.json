@@ -2766,6 +2766,9 @@
       "storm_guard_evse_charge": {
         "name": "Storm Guard EV Lading"
       },
+      "rfid_authentication": {
+        "name": "Autentisering via RFID"
+      },
       "savings_use_battery_after_peak": {
         "name": "Bruk batteriet etter peak timer"
       },

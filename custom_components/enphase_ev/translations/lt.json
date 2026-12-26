@@ -2766,6 +2766,9 @@
       "storm_guard_evse_charge": {
         "name": "Storm Guard EV įkrovimas"
       },
+      "rfid_authentication": {
+        "name": "Autentifikavimas per RFID"
+      },
       "savings_use_battery_after_peak": {
         "name": "Naudokite akumuliatorių po piko valandų"
       },

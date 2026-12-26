@@ -2766,6 +2766,9 @@
       "storm_guard_evse_charge": {
         "name": "Storm Guard EV-opladning"
       },
+      "rfid_authentication": {
+        "name": "Godkendelse via RFID"
+      },
       "savings_use_battery_after_peak": {
         "name": "Brug batteriet efter spidsbelastningstider"
       },

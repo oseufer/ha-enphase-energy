@@ -3969,7 +3969,10 @@ async def test_auth_denial_invalidates_cached_display(coordinator_factory):
     assert not runtime.app_auth_control_ready("EV1")
 
 
-async def test_auth_write_requires_current_observation_at_dispatch(coordinator_factory):
+@pytest.mark.parametrize("method", ["app", "rfid"])
+async def test_auth_write_requires_current_observation_at_dispatch(
+    coordinator_factory, method
+):
     from custom_components.enphase_ev.api_client.common import (
         check_evse_write_authority,
     )
@@ -3983,16 +3986,18 @@ async def test_auth_write_requires_current_observation_at_dispatch(coordinator_f
         check_evse_write_authority()
         sent()
 
-    coord.client.set_app_authentication = AsyncMock(side_effect=dispatch)
+    writer = AsyncMock(side_effect=dispatch)
+    setattr(coord.client, f"set_{method}_authentication", writer)
+    setter = getattr(runtime, f"async_set_{method}_authentication")
     for age in (None, 301, 1):
         if age is not None:
             seed_charger_auth(
-                coord, "EV1", app=False, observed_at=time.monotonic() - age
+                coord, "EV1", app=False, rfid=False, observed_at=time.monotonic() - age
             )
         with pytest.raises(ServiceValidationError):
-            await runtime.async_set_app_authentication("EV1", enabled=True)
+            await setter("EV1", enabled=True)
         coord.control_updates.cleanup()
-    coord.client.set_app_authentication.assert_awaited_once()
+    writer.assert_awaited_once()
     sent.assert_not_called()
 
 
@@ -4765,3 +4770,50 @@ async def test_amp_restart_without_target_skips_new_native_default(
         await coord._amp_restart_tasks[serial]
     assert requests == ["stop_charging"]
     assert coord.get_desired_charging(serial) is False
+
+
+async def test_rfid_write_requires_rfid_support(coordinator_factory):
+    coord = coordinator_factory(serials=["EV1"])
+    seed_charger_auth(coord, "EV1", app=True, observed_at=time.monotonic())
+    coord.client.set_rfid_authentication = AsyncMock()
+    with pytest.raises(ServiceValidationError):
+        await coord.evse_runtime.async_set_rfid_authentication("EV1", enabled=False)
+    coord.client.set_rfid_authentication.assert_not_awaited()
+    assert coord.evse_runtime.app_auth_control_ready("EV1")
+    coord.control_updates.cleanup()
+
+
+async def test_cached_reload_tracks_rfid_expiry_while_app_pending(coordinator_factory):
+    import time
+    from custom_components.enphase_ev.const import AUTH_APP_SETTING, AUTH_RFID_SETTING
+    from custom_components.enphase_ev.evse_runtime import AUTH_SETTINGS_CACHE_TTL
+
+    coord = coordinator_factory()
+    serial = coord.iter_serials()[0]
+    coord.cached_reload = True
+    confirm_cached_reload_chargers(coord, serial)
+    runtime = coord.evse_runtime
+    pending_app = {"key": AUTH_APP_SETTING, "reqValue": "enabled", "status": 2}
+    coord.client.charger_auth_settings = AsyncMock(
+        side_effect=[
+            [pending_app, {"key": AUTH_RFID_SETTING, "value": "disabled", "status": 1}],
+            [
+                pending_app,
+                {"key": AUTH_RFID_SETTING, "reqValue": "enabled", "status": 2},
+            ],
+        ]
+    )
+    coord.async_request_refresh = AsyncMock()
+    coord.client.set_rfid_authentication = AsyncMock()
+
+    before = time.monotonic()
+    await runtime.async_get_auth_settings(serial)
+    assert runtime.auth_control_expiry_delay(serial) is None
+    assert runtime.next_settings_expiry(before) >= before + AUTH_SETTINGS_CACHE_TTL
+    await runtime.async_set_rfid_authentication(serial, enabled=True)
+    coord.client.set_rfid_authentication.assert_awaited_once_with(serial, enabled=True)
+
+    await runtime.async_get_auth_settings(serial)
+    assert not runtime.rfid_auth_control_ready(serial)
+    assert runtime.next_settings_expiry(before) is None
+    coord.control_updates.cleanup()

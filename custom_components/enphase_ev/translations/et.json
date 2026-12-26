@@ -2766,6 +2766,9 @@
       "storm_guard_evse_charge": {
         "name": "Storm Guard EV laadimine"
       },
+      "rfid_authentication": {
+        "name": "Autentimine RFID kaudu"
+      },
       "savings_use_battery_after_peak": {
         "name": "Kasutage akut pärast tipptundi"
       },

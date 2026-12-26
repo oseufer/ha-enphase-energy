@@ -27,6 +27,7 @@ class EVSEState:
     _auth_settings_cache: dict[
         str, tuple[bool | None, bool | None, bool, bool, float]
     ] = field(default_factory=dict)
+    _rfid_auth_deadlines: dict[str, float] = field(default_factory=dict)
     _auth_read_failures: dict[str, AuthReadFailure] = field(default_factory=dict)
     _app_auth_pending: dict[str, tuple[bool, float]] = field(default_factory=dict)
     _last_charging: dict[str, bool] = field(default_factory=dict)
@@ -49,6 +50,7 @@ class EVSEState:
             self._charger_config_cache,
             self._charger_config_backoff_until,
             self._auth_settings_cache,
+            self._rfid_auth_deadlines,
             self._auth_read_failures,
             self._app_auth_pending,
             self._last_charging,

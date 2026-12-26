@@ -557,12 +557,17 @@ class EvseRuntime:
         )
         if not self.coordinator.cached_reload:
             return phase_ready | frozenset(
-                (serial, "app_authentication")
+                (serial, name)
                 for serial in data
-                if self.app_auth_control_ready(serial)
+                for name, is_ready in (
+                    ("app_authentication", self.app_auth_control_ready),
+                    ("rfid_authentication", self.rfid_auth_control_ready),
+                )
+                if is_ready(serial)
             )
         settings = (
             ("app_authentication", self.app_auth_control_ready),
+            ("rfid_authentication", self.rfid_auth_control_ready),
             ("charge_mode", self.charge_mode_control_ready),
             ("default_charge_level", self.default_charge_level_control_ready),
             ("green_battery", self.green_battery_control_ready),
@@ -2737,7 +2742,7 @@ class EvseRuntime:
         coord = self.coordinator
         now = time.monotonic()
         cached = self._fresh_auth_settings(sn, now)
-        if cached and not self.control_pending("app_authentication", sn):
+        if cached and not self._auth_confirmation_pending(sn):
             return cached
         if coord._auth_settings_backoff_active():
             # Unsupported auth endpoints are treated as transient so older
@@ -2816,13 +2821,16 @@ class EvseRuntime:
                 elif key == AUTH_RFID_SETTING:
                     rfid_supported = True
                     rfid_enabled = enabled
+        # A read predating either write must not replace the shared auth cache.
+        if not (
+            coord.control_updates.read_is_current(("app_authentication", sn), tokens)
+            and coord.control_updates.read_is_current(
+                ("rfid_authentication", sn), tokens
+            )
+        ):
+            return None
         if not app_supported and not rfid_supported:
             self.state._auth_read_failures[sn] = "invalid"
-            return None
-        # An earlier lookup must not replace a newer command's feedback.
-        if not coord.control_updates.read_is_current(
-            ("app_authentication", sn), tokens
-        ):
             return None
         if app_pending:
             cached = self._fresh_auth_settings(sn, time.monotonic())
@@ -2840,9 +2848,19 @@ class EvseRuntime:
                 cache.pop(sn, None)
             else:
                 cache[sn] = (*settings_row, cache[sn][-1])
-            return settings_row
-        cache[sn] = (*settings_row, now)
-        if app_enabled is not None:
+        else:
+            cache[sn] = (*settings_row, now)
+        # A settled RFID reading can outlive the shared app cache, or arrive
+        # before any app reading. A subsequent combined read supersedes it.
+        if app_pending and rfid_enabled is not None:
+            self.state._rfid_auth_deadlines[sn] = now + AUTH_SETTINGS_CACHE_TTL
+        else:
+            self.state._rfid_auth_deadlines.pop(sn, None)
+        if rfid_enabled is not None:
+            coord.control_updates.observe(
+                "rfid_authentication", sn, {"enabled": rfid_enabled}, tokens
+            )
+        if not app_pending and app_enabled is not None:
             coord.control_updates.observe(
                 "app_authentication", sn, {"enabled": app_enabled}, tokens
             )
@@ -3281,6 +3299,43 @@ class EvseRuntime:
         self._set_evse_toggle_pending("_app_auth_pending", sn_str, enabled)
         await self.coordinator.async_request_refresh()
 
+    def rfid_auth_control_ready(self, serial: str) -> bool:
+        """Require confirmed RFID support and a fresh, settled readback."""
+        if not self.auth_read_available(serial):
+            return False
+        now = time.monotonic()
+        if (deadline := self.state._rfid_auth_deadlines.get(serial)) is not None:
+            return now < deadline
+        auth = self._fresh_auth_settings(serial, now)
+        return bool(auth and auth.rfid_supported and auth.rfid_enabled is not None)
+
+    def _require_rfid_auth_control(self, serial: str) -> None:
+        if not self.rfid_auth_control_ready(serial):
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="auth_settings_service_unavailable",
+            )
+
+    @tracked_control(
+        "rfid_authentication",
+        arguments=("enabled",),
+        serial_argument="sn",
+        require_dispatch_capability=_require_rfid_auth_control,
+    )
+    async def async_set_rfid_authentication(self, sn: str, *, enabled: bool) -> None:
+        """Write only the RFID setting and wait for tracked readback."""
+        sn_str = str(sn)
+        self._require_rfid_auth_control(sn_str)
+        try:
+            await self.coordinator.client.set_rfid_authentication(
+                sn_str, enabled=enabled
+            )
+        except AuthSettingsUnavailable as err:
+            self._note_auth_failure(sn_str, err, operation="write")
+            raise
+        self.coordinator.mark_auth_settings_available()
+        await self.coordinator.async_request_refresh()
+
     def phase_switching_supported(
         self, serial: str, *, row: Mapping[str, object] | None = None
     ) -> bool:
@@ -3369,6 +3424,7 @@ class EvseRuntime:
             cached[4] + AUTH_SETTINGS_CACHE_TTL
             for cached in self.state._auth_settings_cache.values()
         ]
+        deadlines.extend(self.state._rfid_auth_deadlines.values())
         deadlines.extend(
             cached[1] + CHARGER_CONFIG_CACHE_TTL
             for cached in self.state._charger_config_cache.values()
@@ -3643,8 +3699,16 @@ class EvseRuntime:
 
     def auth_control_expiry_delay(self, serial: str) -> float | None:
         """Cached reloads already schedule expiry for all charger controls."""
-        if self.coordinator.cached_reload or not self.app_auth_control_ready(serial):
+        if self.coordinator.cached_reload:
             return None
+        # Expire the older app reading first. The resulting publication
+        # reschedules the switch for any remaining RFID lifetime.
+        if not self.app_auth_control_ready(serial):
+            if not self.rfid_auth_control_ready(serial):
+                return None
+            deadline = self.state._rfid_auth_deadlines.get(serial)
+            if deadline is not None:
+                return max(0.0, deadline - time.monotonic())
         *_, observed_at = self.state._auth_settings_cache[serial]
         return max(0.0, observed_at + AUTH_SETTINGS_CACHE_TTL - time.monotonic())
 
@@ -3673,6 +3737,11 @@ class EvseRuntime:
                 results[sn] = cached
         return results
 
+    def _auth_confirmation_pending(self, sn: str) -> bool:
+        return self.control_pending("app_authentication", sn) or self.control_pending(
+            "rfid_authentication", sn
+        )
+
     def auth_settings_lookup_candidates(
         self,
         serials: Iterable[str],
@@ -3686,7 +3755,7 @@ class EvseRuntime:
         return [
             sn
             for sn in self._unique_serials(serials)
-            if self.control_pending("app_authentication", sn)
+            if self._auth_confirmation_pending(sn)
             or sn not in self.resolve_cached_auth_settings((sn,), now=now)
         ]
 

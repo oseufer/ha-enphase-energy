@@ -2766,6 +2766,9 @@
       "storm_guard_evse_charge": {
         "name": "Carica EV della Guardia Tempesta"
       },
+      "rfid_authentication": {
+        "name": "Autenticazione tramite RFID"
+      },
       "savings_use_battery_after_peak": {
         "name": "Utilizzare la batteria dopo le ore di punta"
       },

@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+### Added
+
+- Add an independent RFID authentication switch for IQ EV Chargers that report RFID authentication support.
+
 ### 🐛 Bug fixes
 
 - Refresh supported IQ EV Charger default charge levels on the first normal poll after five minutes, so changes made in the Enphase app appear sooner in Home Assistant.

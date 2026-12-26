@@ -2766,6 +2766,9 @@
       "storm_guard_evse_charge": {
         "name": "Storm Guard EV-töltés"
       },
+      "rfid_authentication": {
+        "name": "Hitelesítés RFID-vel"
+      },
       "savings_use_battery_after_peak": {
         "name": "Használja az akkumulátort csúcsidő után"
       },

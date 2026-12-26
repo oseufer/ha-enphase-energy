@@ -2772,6 +2772,9 @@
       "charge_from_grid_schedule": {
         "name": "Charge From Grid Schedule"
       },
+      "rfid_authentication": {
+        "name": "Auth via RFID"
+      },
       "savings_use_battery_after_peak": {
         "name": "Use Battery After Peak Hours"
       },

@@ -2766,6 +2766,9 @@
       "storm_guard_evse_charge": {
         "name": "Încărcare EV Storm Guard"
       },
+      "rfid_authentication": {
+        "name": "Autentificare prin RFID"
+      },
       "savings_use_battery_after_peak": {
         "name": "Utilizați bateria după orele de vârf"
       },
