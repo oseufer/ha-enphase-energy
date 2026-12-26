@@ -1918,7 +1918,14 @@ async def test_directional_power_recovery_preserves_the_direct_counter_floor(
     previous = manager.directional_battery_power.snapshot
     assert previous.interval.watts["grid_battery"] == 0
     await refresh(*dropout)
-    assert manager.directional_battery_power.snapshot == previous
+    if dropout_kind == "outlier":
+        # The initial 1 Wh adjustment is idle. The later jump must still
+        # respect the direct counter floor across both restarts.
+        reading = manager.directional_battery_power.interval
+        assert reading.reported_at == now
+        assert reading.watts == previous.interval.watts
+    else:
+        assert manager.directional_battery_power.snapshot == previous
     power_store.async_load.return_value = power_store.async_save.await_args.args[0]
 
     manager = new_manager(energy=True, power=False)

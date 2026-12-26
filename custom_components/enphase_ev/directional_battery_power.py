@@ -36,6 +36,8 @@ from .power_validation import (
     site_power_sample_is_plausible,
 )
 
+_COUNTER_EPSILON_WH = 1e-9
+
 DIRECTIONAL_BATTERY_POWER_FIELDS = {
     "battery_power_from_grid": "grid_battery",
     "battery_power_from_solar": "solar_battery",
@@ -71,7 +73,20 @@ class DirectionalBatteryPowerSnapshot:
 class _CounterRevision(TypedDict):
     reported_at_utc: str
     decreases_wh: dict[str, float]
-    action: Literal["reset_window", "net_reallocation"]
+    action: Literal["reset_window", "net_reallocation", "idle_correction"]
+
+
+@dataclass(slots=True)
+class _WindowCorrections:
+    """Pairs requiring direct validation and idle changes excluded from watts."""
+
+    pairs: set[str]
+    idle_offsets: dict[str, float]
+
+    def accumulate(self, step: _WindowCorrections) -> None:
+        self.pairs.update(step.pairs)
+        for field, drop in step.idle_offsets.items():
+            self.idle_offsets[field] = self.idle_offsets.get(field, 0.0) + drop
 
 
 class DirectionalBatteryPower:
@@ -80,7 +95,7 @@ class DirectionalBatteryPower:
     def __init__(self, minimum_window_seconds: float) -> None:
         self._minimum_window_seconds = minimum_window_seconds
         self.last_revision: _CounterRevision | None = None
-        self._corrected_pairs: set[str] = set()
+        self._corrections = _WindowCorrections(set(), {})
         self._depressed_meters: set[str] = set()
         self._baseline: DirectionalBatteryPowerReport | None = None
         self._last_report: DirectionalBatteryPowerReport | None = None
@@ -129,7 +144,7 @@ class DirectionalBatteryPower:
             and baseline is not None
             # A partial correction needs its validation history after restart.
             and not self._depressed_meters
-            and not self._corrected_pairs
+            and not self._corrections.pairs
             and readings.interval.reported_at == baseline.reported_at
         ):
             return baseline
@@ -305,6 +320,7 @@ class DirectionalBatteryPower:
     def _set_baseline(self, baseline: DirectionalBatteryPowerReport | None) -> None:
         """Remember meter drops across short reports and verified idle windows."""
         self._baseline = baseline
+        self._corrections = _WindowCorrections(set(), {})
         self._depressed_meters = {
             key
             for key, reference in self._recovery_references.items()
@@ -318,7 +334,6 @@ class DirectionalBatteryPower:
         baseline: DirectionalBatteryPowerReport | None = None,
     ) -> None:
         self._set_baseline(baseline)
-        self._corrected_pairs.clear()
         self._next_readings = None
         self._retaining_for_revision = retain_for_revision
         if not retain_for_revision:
@@ -462,9 +477,14 @@ class DirectionalBatteryPower:
             for key, fields in _AGGREGATE_PAIRS.items()
             if any(field in decreases for field in (key, *fields))
         }
-        self._corrected_pairs.update(corrected)
-        deltas = _window_deltas(report, baseline, self._corrected_pairs)
-        if self._corrected_pairs:
+        offsets: dict[str, float] = {}
+        if corrected and (self.qualified or self._snapshot.restored_readings):
+            assert previous is not None
+            offsets = _idle_corrections(previous, report, corrected)
+        step = _WindowCorrections(corrected, offsets)
+        self._corrections.accumulate(step)
+        deltas = _window_deltas(report, baseline, self._corrections)
+        if self._corrections.pairs:
             assert previous is not None and self.last_revision is not None
             # Check a correction against its immediate predecessor as well
             # as the entire window, even if later growth masks the decrease.
@@ -474,7 +494,7 @@ class DirectionalBatteryPower:
                 or (
                     corrected
                     and previous is not baseline
-                    and _window_deltas(report, previous, corrected) is None
+                    and _window_deltas(report, previous, step) is None
                 )
             ):
                 self.last_revision = {**self.last_revision, "action": "reset_window"}
@@ -482,12 +502,15 @@ class DirectionalBatteryPower:
                     retain_for_revision=retain_for_revision, baseline=report
                 )
                 return None
-            self.last_revision = {**self.last_revision, "action": "net_reallocation"}
+            if corrected:
+                self.last_revision = {
+                    **self.last_revision,
+                    "action": "idle_correction" if offsets else "net_reallocation",
+                }
         assert deltas is not None
         if seconds < self._minimum_window_seconds:
             self._baseline = baseline
             return None
-        self._corrected_pairs.clear()
         watts: dict[str, int] = {}
         for aggregate, fields in _AGGREGATE_PAIRS.items():
             pair_watts = _pair_watts(deltas, seconds, aggregate, fields)
@@ -736,18 +759,47 @@ def _confirm_pair_revision(
     return _pair_reference(report, aggregate, fields)
 
 
+def _idle_corrections(
+    previous: DirectionalBatteryPowerReport,
+    report: DirectionalBatteryPowerReport,
+    corrected: set[str],
+) -> dict[str, float]:
+    """Exclude rounding and small transfers witnessed on an idle direct meter."""
+    offsets: dict[str, float] = {}
+    for key in corrected:
+        if previous.wh[key] != report.wh[key]:
+            continue
+        left, right = _AGGREGATE_PAIRS[key]
+        left_drop = previous.wh[left] - report.wh[left]
+        right_drop = previous.wh[right] - report.wh[right]
+        # Use the daily reconciliation rounding allowance only for a decrease
+        # or an exact transfer. Never credit unmatched growth as new energy.
+        decrease = max(left_drop, 0.0) + max(right_drop, 0.0)
+        if decrease <= 1.0 + _COUNTER_EPSILON_WH and (
+            min(left_drop, right_drop) >= 0
+            or abs(left_drop + right_drop) <= _COUNTER_EPSILON_WH
+        ):
+            offsets[left] = left_drop
+            offsets[right] = right_drop
+    return offsets
+
+
 def _window_deltas(
     report: DirectionalBatteryPowerReport,
     baseline: DirectionalBatteryPowerReport,
-    corrected: set[str],
+    corrections: _WindowCorrections,
 ) -> dict[str, float] | None:
     """Return new Wh only, excluding independently verified transfers."""
     deltas = {field: value - baseline.wh[field] for field, value in report.wh.items()}
-    if not corrected:
+    if not corrections.pairs:
         return deltas
+    for field, drop in corrections.idle_offsets.items():
+        deltas[field] += drop
     if not any(deltas[key] > 0 for key in _AGGREGATE_PAIRS):
-        return None
-    for aggregate in corrected:
+        # With no measured activity, only a fully explained idle window is safe.
+        if not corrections.idle_offsets or any(deltas.values()):
+            return None
+    for aggregate in corrections.pairs:
         net = _net_pair(deltas, aggregate)
         if net is None:
             return None
@@ -760,7 +812,7 @@ def _net_pair(deltas: Mapping[str, float], aggregate: str) -> dict[str, float] |
     left, right = _AGGREGATE_PAIRS[aggregate]
     direct = deltas[aggregate]
     if direct < 0 or not math.isclose(
-        deltas[left] + deltas[right], direct, rel_tol=0, abs_tol=1e-9
+        deltas[left] + deltas[right], direct, rel_tol=0, abs_tol=_COUNTER_EPSILON_WH
     ):
         return None
     if min(deltas[left], deltas[right]) < 0:

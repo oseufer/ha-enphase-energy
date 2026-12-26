@@ -1166,6 +1166,12 @@ the calculator removes the transfer if the pair's net change matches the
 direct meter delta to floating-point precision. Neither direct meter may
 decrease and at least one must advance. The rolling average accumulates
 verified increments so a transfer cannot inflate a later estimate.
+After a verified reading, a flat direct meter also permits a downward
+adjustment or exact transfer of up to 1 Wh per report in its pair. The
+calculator removes these adjustments from the interval deltas, including
+across short reports. This preserves genuine increments on either meter
+and leaves raw restart checkpoints unchanged. Both meters may stay flat
+when the adjusted deltas are all zero.
 Other revisions restart the window. During a plausible correction the
 group keeps its last verified readings until their original expiry.
 The power baseline is independent of the saved cumulative energy baseline.

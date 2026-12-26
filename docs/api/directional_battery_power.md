@@ -25,12 +25,22 @@ Enphase sometimes corrects the split between two directions. For example,
 if grid charging falls by 1 Wh and solar charging rises by 51 Wh while the
 charge meter advances by 50 Wh, only 50 Wh counts as new solar charging.
 Over five minutes this gives 600 W from solar and 0 W from the grid.
-The same rule applies to discharge. Each corrected pair must match the
+The same rule applies to discharge. For a transfer during measured activity, the corrected pair must match the
 direct change to within 0.000000001 Wh. Neither direct total may fall and
 at least one must advance. The integration checks corrections between
 short reports as well as across the calculation window. A verified short
 transfer updates the dropout protection immediately. On restart, a window
 with a partial correction starts again from a fresh baseline.
+
+Once the sensors have a verified reading, a flat charge or discharge meter
+can confirm an idle correction. Between successive reports, the two directions
+on that meter may decrease by up to 1 Wh in total or transfer up to 1 Wh
+between them exactly. For example, if Battery to Home falls by 1 Wh while
+Battery to Grid and total discharge stay flat, the correction contributes
+no discharge. Solar and grid charging still count. If both meters stay flat,
+a fully reconciled window reports 0 W. Short reports retain any real energy
+measured before the correction. Restart checkpoints keep the original
+source counters and exclude unfinished windows.
 
 Other corrections restart the calculation. During a plausible revision,
 the last measured readings keep their original timestamps and expiry.
@@ -75,9 +85,10 @@ restart checkpoint can supply the previous counters. A repeated timestamp
 with changed counters instead produces `same_clock_revision`.
 `reported_at_utc` identifies the Enphase report and `decreases_wh` lists
 the affected counters and the amount each fell. The `action` is
-`net_reallocation` when the calculation removes a transfer or `reset_window`
-when it must restart. A net reallocation still needs to pass the usual
-window and plausibility checks. This record can coexist with a historical
+`idle_correction` for a small correction on a flat direct meter,
+`net_reallocation` for other verified transfers, or `reset_window`
+when the calculation must restart. Corrected readings still need to pass
+the usual window and plausibility checks. This record can coexist with a historical
 gap and remains visible after recovery.
 
 For the latest fetch, first check

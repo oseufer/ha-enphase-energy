@@ -2197,3 +2197,117 @@ def test_idle_meter_correction_does_not_block_other_direction(replay):
         )
         assert power.interval.watts["battery_home"] == 600
         assert power.average.watts["battery_home"] == 600
+
+
+async def test_idle_discharge_corrections_keep_charging_live(
+    coordinator_factory, monkeypatch
+):
+    """A historical gap and repeated rounding corrections must not age out watts."""
+    manager, send = _battery_report_replay(coordinator_factory, monkeypatch)
+    power = manager.directional_battery_power
+    for step in range(10):
+        await send(
+            step * 5,
+            {
+                "grid_battery": [500, None, 100 + 10 * step],
+                "solar_battery": [0, 0, 40 * step],
+                "charge": [500, 200, 100 + 50 * step],
+                "battery_home": [0, 0, 1000 - max(0, step - 1)],
+                "discharge": [0, 0, 1000],
+            },
+        )
+        if step:
+            for reading in (power.interval, power.average):
+                assert reading.reported_at == _START + timedelta(minutes=step * 5)
+                assert reading.watts == dict(
+                    zip(_FIELDS, (120, 480, 0, 0), strict=True)
+                )
+    assert power.average.window_seconds == 900
+    assert (
+        manager.site_energy_meta["directional_power_last_revision"]["action"]
+        == "idle_correction"
+    )
+    assert manager.site_energy_meta["directional_battery_issue"]["day"] == "2026-09-04"
+
+
+def test_idle_correction_spans_short_reports_without_losing_real_energy(replay):
+    replay(0)
+    previous = replay(300, grid=1050).snapshot
+    assert replay(450, grid=1060).snapshot == previous
+    power = replay(600, grid=1059, charge=3060)
+    assert power.interval.watts["grid_battery"] == 120
+    assert power.average.watts["grid_battery"] == 360
+    assert power.display_baseline.wh["grid_battery"] == 1059
+    assert replay(900, grid=1069, charge=3070).interval.watts["grid_battery"] == 120
+
+
+def test_idle_correction_without_flow_and_unverified_rebound(replay):
+    replay(0)
+    replay(300, home=3050)
+    replay(450, home=3049, discharge=7050)
+    power = replay(600, home=3049, discharge=7050)
+    assert power.interval.reported_at == _START + timedelta(seconds=600)
+    assert power.interval.watts == dict.fromkeys(_FIELDS, 0)
+    assert power.average.watts["battery_home"] == 300
+    assert replay(900, home=3050, discharge=7050).interval is None
+
+
+def test_idle_transfer_and_correction_after_restart(replay):
+    replay(0)
+    previous = replay(300, grid=1050)
+    power = DirectionalBatteryPower(300)
+    power.restore_readings(previous.snapshot.readings)
+    replay(
+        600,
+        grid=1049,
+        solar=2001,
+        home=2999,
+        discharge=7000,
+        startup=previous.recovery_checkpoint(_START + timedelta(seconds=300)),
+        restart_baseline=previous.display_baseline,
+        power=power,
+    )
+    assert power.snapshot.restored_readings is None
+    assert power.interval.watts == dict.fromkeys(_FIELDS, 0)
+    assert power.display_baseline.wh["battery_home"] == 2999
+    assert power.display_baseline.wh["solar_battery"] == 2001
+    replay(900, grid=1049, solar=2051, home=2999, discharge=7000, power=power)
+    assert power.interval.watts["solar_battery"] == 600
+
+
+@pytest.mark.parametrize("home,export", [(2998, 4000), (2999, 4000.5), (2999, 4002)])
+def test_idle_correction_rejects_large_or_unmatched_changes(replay, home, export):
+    replay(0)
+    replay(300)
+    power = replay(600, home=home, export=export, discharge=7000)
+    assert power.last_revision["action"] == "reset_window"
+    assert power.interval is None or power.interval.reported_at == _START + timedelta(
+        seconds=300
+    )
+
+
+@pytest.mark.parametrize(
+    ("grid", "solar"),
+    [
+        (999.9, 10.1),  # Exact decimal transfer.
+        (999.9, 9.1),  # Both reductions total exactly 1 Wh.
+    ],
+)
+def test_fractional_idle_corrections_at_source_precision(replay, grid, solar):
+    replay(0, solar=10)
+    replay(300, solar=10)
+    power = replay(600, grid=grid, solar=solar, charge=1010)
+    assert power.interval.reported_at == _START + timedelta(seconds=600)
+    assert power.interval.watts == dict.fromkeys(_FIELDS, 0)
+    assert power.last_revision["action"] == "idle_correction"
+
+
+def test_idle_correction_can_resume_after_a_gap_with_fresh_baseline(replay):
+    replay(0)
+    assert replay(300, grid=1050).interval.watts["grid_battery"] == 600
+    assert replay(450, grid=1049, charge=3050).display_baseline is None
+    assert replay(2400, grid=1049, charge=3050).interval is None
+    power = replay(2700, grid=1099, charge=3100, home=2999, discharge=7000)
+    assert power.interval.reported_at == _START + timedelta(seconds=2700)
+    assert power.interval.watts == dict(zip(_FIELDS, (600, 0, 0, 0), strict=True))
+    assert power.average == power.interval
